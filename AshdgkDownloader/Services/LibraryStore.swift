@@ -9,11 +9,11 @@ final class LibraryStore: ObservableObject {
 
     static let shared = LibraryStore()
 
-    static var documentsDirectory: URL {
+    nonisolated static var documentsDirectory: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     }
 
-    static var mediaDirectory: URL {
+    nonisolated static var mediaDirectory: URL {
         let dir = documentsDirectory.appendingPathComponent("Media", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
