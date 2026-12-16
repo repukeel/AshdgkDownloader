@@ -37,10 +37,11 @@ final class ShareViewController: UIViewController {
     }
 
     private func openMainApp(url: URL) {
+        let selector = sel_registerName("openURL:")
         var responder: UIResponder? = self
         while let current = responder {
-            if let application = current as? UIApplication {
-                application.open(url, options: [:], completionHandler: nil)
+            if current.responds(to: selector) {
+                current.perform(selector, with: url)
                 return
             }
             responder = current.next

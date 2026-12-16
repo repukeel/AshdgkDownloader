@@ -87,7 +87,9 @@ struct DownloaderView: View {
 
     private func parsedURL() -> URL? {
         let trimmed = urlInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed), ["http", "https"].contains(url.scheme?.lowercased()) else {
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme) else {
             errorMessage = "Please enter a valid http:// or https:// media URL."
             return nil
         }
