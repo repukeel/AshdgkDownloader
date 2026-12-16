@@ -3,6 +3,7 @@ import Foundation
 enum MediaKind: String, Codable, CaseIterable {
     case video
     case audio
+    case document
     case other
 
     static func infer(from url: URL) -> MediaKind {
@@ -13,6 +14,9 @@ enum MediaKind: String, Codable, CaseIterable {
         if ["mp3", "m4a", "aac", "wav", "flac", "ogg"].contains(ext) {
             return .audio
         }
+        if ["pdf", "txt", "zip", "rar", "7z", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "json"].contains(ext) {
+            return .document
+        }
         return .other
     }
 }
@@ -20,6 +24,7 @@ enum MediaKind: String, Codable, CaseIterable {
 struct MediaItem: Identifiable, Codable, Hashable {
     let id: UUID
     var title: String
+    var artist: String?
     var fileName: String
     var kind: MediaKind
     var folderID: UUID?
@@ -52,7 +57,9 @@ struct DownloadTaskItem: Identifiable {
     let id: UUID
     let sourceURL: URL
     var title: String
-    var fileExtension: String
+    var artist: String?
+    var fileExtension: String?
+    var convertToMP3: Bool
     var progress: Double
     var bytesReceived: Int64
     var totalBytes: Int64
@@ -60,6 +67,7 @@ struct DownloadTaskItem: Identifiable {
 
     enum State: Equatable {
         case downloading
+        case converting
         case paused
         case completed
         case failed(String)

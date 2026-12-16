@@ -39,15 +39,53 @@ final class LibraryStore: ObservableObject {
             .sorted { $0.createdAt > $1.createdAt }
     }
 
+    var allPlayableItems: [MediaItem] {
+        items.filter { !$0.isTrashed && ($0.kind == .audio || $0.kind == .video) }
+            .sorted { $0.createdAt > $1.createdAt }
+    }
+
     var trashedItems: [MediaItem] {
         items.filter { $0.isTrashed }
             .sorted { ($0.trashedAt ?? .distantPast) > ($1.trashedAt ?? .distantPast) }
     }
 
-    func registerDownloadedFile(at tempOrTargetURL: URL, title: String, folderID: UUID? = nil) async throws -> MediaItem {
-        let ext = tempOrTargetURL.pathExtension.isEmpty ? "mp4" : tempOrTargetURL.pathExtension
-        let safeName = "\(UUID().uuidString).\(ext)"
-        let destination = Self.mediaDirectory.appendingPathComponent(safeName)
+    nonisolated static func sanitizeFileName(_ raw: String) -> String {
+        let illegal = CharacterSet(charactersIn: "/\\:*?\"<>|\n\r\t")
+        let parts = raw.components(separatedBy: illegal).filter { !$0.isEmpty }
+        let joined = parts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        return joined.isEmpty ? "Download" : String(joined.prefix(160))
+    }
+
+    nonisolated static func uniqueDestinationURL(forFileName fileName: String) -> URL {
+        let sanitized = sanitizeFileName(fileName)
+        let ns = sanitized as NSString
+        let ext = ns.pathExtension
+        let base = ns.deletingPathExtension.isEmpty ? "Download" : ns.deletingPathExtension
+
+        var candidate = mediaDirectory.appendingPathComponent(ext.isEmpty ? base : "\(base).\(ext)")
+        var counter = 1
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            let numbered = ext.isEmpty ? "\(base) (\(counter))" : "\(base) (\(counter)).\(ext)"
+            candidate = mediaDirectory.appendingPathComponent(numbered)
+            counter += 1
+        }
+        return candidate
+    }
+
+    func registerDownloadedFile(
+        at tempOrTargetURL: URL,
+        preferredFileName: String? = nil,
+        title: String,
+        artist: String? = nil,
+        folderID: UUID? = nil
+    ) async throws -> MediaItem {
+        let fallbackName: String = {
+            let ext = tempOrTargetURL.pathExtension
+            let cleanTitle = Self.sanitizeFileName(title)
+            return ext.isEmpty ? cleanTitle : "\(cleanTitle).\(ext)"
+        }()
+        let targetName = preferredFileName?.isEmpty == false ? preferredFileName! : fallbackName
+        let destination = Self.uniqueDestinationURL(forFileName: targetName)
 
         if FileManager.default.fileExists(atPath: destination.path) {
             try FileManager.default.removeItem(at: destination)
@@ -57,15 +95,41 @@ final class LibraryStore: ObservableObject {
         let attrs = try? FileManager.default.attributesOfItem(atPath: destination.path)
         let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
 
-        let asset = AVURLAsset(url: destination)
-        let duration = try? await asset.load(.duration)
-        let seconds = duration.map { CMTimeGetSeconds($0) }.flatMap { $0.isFinite ? $0 : nil }
+        let kind = MediaKind.infer(from: destination)
+        var seconds: Double?
+        var resolvedTitle = title
+        var resolvedArtist = artist
+
+        if kind == .video || kind == .audio {
+            let asset = AVURLAsset(url: destination)
+            if let duration = try? await asset.load(.duration) {
+                let s = CMTimeGetSeconds(duration)
+                if s.isFinite && s > 0 { seconds = s }
+            }
+            if let metadata = try? await asset.load(.commonMetadata) {
+                for meta in metadata {
+                    if meta.commonKey == .commonKeyTitle,
+                       let value = try? await meta.load(.stringValue),
+                       !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       resolvedTitle == destination.deletingPathExtension().lastPathComponent {
+                        resolvedTitle = value
+                    }
+                    if meta.commonKey == .commonKeyArtist,
+                       let value = try? await meta.load(.stringValue),
+                       !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       resolvedArtist == nil {
+                        resolvedArtist = value
+                    }
+                }
+            }
+        }
 
         let item = MediaItem(
             id: UUID(),
-            title: title,
-            fileName: safeName,
-            kind: MediaKind.infer(from: destination),
+            title: resolvedTitle,
+            artist: resolvedArtist,
+            fileName: destination.lastPathComponent,
+            kind: kind,
             folderID: folderID,
             createdAt: Date(),
             durationSeconds: seconds,
@@ -141,8 +205,15 @@ final class LibraryStore: ObservableObject {
     }
 
     func rename(_ item: MediaItem, to newTitle: String) {
-        let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = LibraryStore.sanitizeFileName(newTitle)
         guard !trimmed.isEmpty, let idx = items.firstIndex(where: { $0.id == item.id }) else { return }
+        let oldURL = items[idx].fileURL
+        let ext = oldURL.pathExtension
+        let newFileName = ext.isEmpty ? trimmed : "\(trimmed).\(ext)"
+        let newURL = LibraryStore.uniqueDestinationURL(forFileName: newFileName)
+        if (try? FileManager.default.moveItem(at: oldURL, to: newURL)) != nil {
+            items[idx].fileName = newURL.lastPathComponent
+        }
         items[idx].title = trimmed
         save()
     }
