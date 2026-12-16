@@ -17,17 +17,21 @@ final class DownloadManager: NSObject, ObservableObject {
     private var urlTasks: [UUID: URLSessionDownloadTask] = [:]
     private var resumeDataMap: [UUID: Data] = [:]
 
-    func startDownload(from url: URL, customTitle: String? = nil) {
+    func startDownload(from url: URL, customTitle: String? = nil, fileExtension: String? = nil) {
         let id = UUID()
         let fallbackName = url.lastPathComponent.isEmpty ? "Download-\(Int(Date().timeIntervalSince1970))" : url.lastPathComponent
         let title = (customTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
             ? customTitle!
             : fallbackName
+        let resolvedExt = (fileExtension?.isEmpty == false)
+            ? fileExtension!
+            : (url.pathExtension.isEmpty ? "mp4" : url.pathExtension)
 
         let item = DownloadTaskItem(
             id: id,
             sourceURL: url,
             title: title,
+            fileExtension: resolvedExt,
             progress: 0,
             bytesReceived: 0,
             totalBytes: 0,
@@ -35,7 +39,9 @@ final class DownloadManager: NSObject, ObservableObject {
         )
         activeDownloads.insert(item, at: 0)
 
-        let task = session.downloadTask(with: url)
+        var req = URLRequest(url: url)
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
+        let task = session.downloadTask(with: req)
         taskMap[task.taskIdentifier] = id
         urlTasks[id] = task
         task.resume()
@@ -93,15 +99,20 @@ extension DownloadManager: URLSessionDownloadDelegate {
         let taskID = downloadTask.taskIdentifier
         let tempCopy = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
-            .appendingPathExtension(downloadTask.originalRequest?.url?.pathExtension ?? "mp4")
+            .appendingPathExtension("tmp")
         try? FileManager.default.moveItem(at: location, to: tempCopy)
 
         Task { @MainActor in
             guard let id = self.taskMap.removeValue(forKey: taskID),
                   let idx = self.activeDownloads.firstIndex(where: { $0.id == id }) else { return }
             let title = self.activeDownloads[idx].title
+            let ext = self.activeDownloads[idx].fileExtension
+            let typedTemp = FileManager.default.temporaryDirectory
+                .appendingPathComponent(UUID().uuidString)
+                .appendingPathExtension(ext)
+            try? FileManager.default.moveItem(at: tempCopy, to: typedTemp)
             do {
-                _ = try await LibraryStore.shared.registerDownloadedFile(at: tempCopy, title: title)
+                _ = try await LibraryStore.shared.registerDownloadedFile(at: typedTemp, title: title)
                 self.activeDownloads[idx].progress = 1.0
                 self.activeDownloads[idx].state = .completed
             } catch {

@@ -52,6 +52,7 @@ struct DownloadTaskItem: Identifiable {
     let id: UUID
     let sourceURL: URL
     var title: String
+    var fileExtension: String
     var progress: Double
     var bytesReceived: Int64
     var totalBytes: Int64
