@@ -11,6 +11,7 @@ struct AshdgkDownloaderApp: App {
                     VStack(spacing: 16) {
                         Image(systemName: "lock.shield")
                             .font(.system(size: 48))
+                            .foregroundStyle(.cyan)
                         Text("Ashdgk Downloader is Locked")
                             .font(.headline)
                         Button("Unlock") {
@@ -18,6 +19,8 @@ struct AshdgkDownloaderApp: App {
                         }
                         .buttonStyle(.borderedProminent)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.black.ignoresSafeArea())
                     .onAppear {
                         lockManager.authenticate()
                     }
@@ -25,6 +28,7 @@ struct AshdgkDownloaderApp: App {
                     MainTabView()
                 }
             }
+            .preferredColorScheme(.dark)
             .onOpenURL { url in
                 handleIncomingURL(url)
             }
@@ -36,7 +40,14 @@ struct AshdgkDownloaderApp: App {
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let raw = components.queryItems?.first(where: { $0.name == "url" })?.value,
               let targetURL = URL(string: raw) else { return }
-        DownloadManager.shared.startDownload(from: targetURL)
+        Task {
+            if let media = await MediaExtractor.shared.extract(from: targetURL),
+               let best = media.primaryVideo ?? media.primaryAudio {
+                DownloadManager.shared.startDownload(from: best.url, customTitle: media.title, fileExtension: best.fileExtension)
+            } else {
+                DownloadManager.shared.startDownload(from: targetURL)
+            }
+        }
     }
 }
 
@@ -44,19 +55,20 @@ struct MainTabView: View {
     var body: some View {
         VStack(spacing: 0) {
             TabView {
-                DownloaderView()
-                    .tabItem { Label("Download", systemImage: "arrow.down.circle.fill") }
+                SourcesView()
+                    .tabItem { Label("Sources", systemImage: "icloud.and.arrow.down") }
 
                 LibraryView()
-                    .tabItem { Label("Library", systemImage: "folder.fill") }
+                    .tabItem { Label("Files", systemImage: "music.note.list") }
 
                 PlaylistsView()
-                    .tabItem { Label("Playlists", systemImage: "music.note.list") }
+                    .tabItem { Label("Playlists", systemImage: "play.square.stack") }
 
                 SettingsView()
-                    .tabItem { Label("Settings", systemImage: "gearshape.fill") }
+                    .tabItem { Label("More", systemImage: "ellipsis.circle") }
             }
             PlayerBarView()
         }
+        .tint(.cyan)
     }
 }

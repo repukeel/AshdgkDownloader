@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import WebKit
 
 struct PlaylistsView: View {
     @ObservedObject private var store = LibraryStore.shared
@@ -11,7 +12,7 @@ struct PlaylistsView: View {
             List {
                 if store.playlists.isEmpty {
                     Text("No playlists yet. Tap + to create one.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.gray)
                 } else {
                     ForEach(store.playlists) { playlist in
                         NavigationLink(playlist.name) {
@@ -20,11 +21,15 @@ struct PlaylistsView: View {
                                     MediaRowView(item: item) { _ in }
                                 }
                             }
+                            .scrollContentBackground(.hidden)
+                            .background(Color.black.ignoresSafeArea())
                             .navigationTitle(playlist.name)
                         }
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Color.black.ignoresSafeArea())
             .navigationTitle("Playlists")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -53,10 +58,11 @@ struct PlayerBarView: View {
                 VStack(alignment: .leading) {
                     Text(player.currentTitle)
                         .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
                         .lineLimit(1)
                     Text("Background Play Active")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.cyan)
                 }
                 Spacer()
                 Button { player.skip(by: -15) } label: { Image(systemName: "gobackward.15") }
@@ -67,9 +73,10 @@ struct PlayerBarView: View {
                 Button { player.skip(by: 15) } label: { Image(systemName: "goforward.15") }
                 Button { showFullPlayer = true } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
             }
+            .foregroundStyle(.white)
             .padding(.horizontal)
             .padding(.vertical, 10)
-            .background(.ultraThinMaterial)
+            .background(Color(white: 0.12))
             .sheet(isPresented: $showFullPlayer) {
                 VStack(spacing: 16) {
                     VideoPlayer(player: player.player)
@@ -79,7 +86,7 @@ struct PlayerBarView: View {
                     Text(player.currentTitle)
                         .font(.headline)
 
-                    HStack(spacing: 20) {
+                    HStack(spacing: 14) {
                         ForEach([Float(0.5), 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
                             Button("\(rate, specifier: "%.2g")x") {
                                 player.setRate(rate)
@@ -89,6 +96,8 @@ struct PlayerBarView: View {
                     }
                 }
                 .padding()
+                .background(Color.black.ignoresSafeArea())
+                .preferredColorScheme(.dark)
             }
         }
     }
@@ -96,6 +105,7 @@ struct PlayerBarView: View {
 
 struct SettingsView: View {
     @ObservedObject private var lockManager = AppLockManager.shared
+    @State private var clearedBanner = false
 
     var body: some View {
         NavigationStack {
@@ -104,13 +114,31 @@ struct SettingsView: View {
                     Toggle("Lock App with Face ID / Passcode", isOn: $lockManager.isLockEnabled)
                 }
 
+                Section("Browser") {
+                    Button("Clear Browser Cache & Cookies", role: .destructive) {
+                        WKWebsiteDataStore.default().removeData(
+                            ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
+                            modifiedSince: .distantPast
+                        ) {
+                            clearedBanner = true
+                        }
+                    }
+                }
+
                 Section("About") {
                     LabeledContent("App Name", value: "Ashdgk Downloader")
                     LabeledContent("Edition", value: "Free • Ad-Free")
                     LabeledContent("Background Audio", value: "Enabled")
                 }
             }
-            .navigationTitle("Settings")
+            .scrollContentBackground(.hidden)
+            .background(Color.black.ignoresSafeArea())
+            .navigationTitle("More")
+            .alert("Browser Data Cleared", isPresented: $clearedBanner) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Cookies and website cache have been cleared.")
+            }
         }
     }
 }
