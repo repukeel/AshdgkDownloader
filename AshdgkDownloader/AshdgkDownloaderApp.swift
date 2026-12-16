@@ -1,8 +1,18 @@
 import SwiftUI
 
+@MainActor
+final class AppNavigationState: ObservableObject {
+    static let shared = AppNavigationState()
+    @Published var activeBrowserURL: URL?
+}
+
 @main
 struct AshdgkDownloaderApp: App {
     @ObservedObject private var lockManager = AppLockManager.shared
+
+    init() {
+        BackgroundPlayer.shared.activateAudioSession()
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -43,7 +53,12 @@ struct AshdgkDownloaderApp: App {
         Task {
             if let media = await MediaExtractor.shared.extract(from: targetURL),
                let best = media.primaryVideo ?? media.primaryAudio {
-                DownloadManager.shared.startDownload(from: best.url, customTitle: media.title, fileExtension: best.fileExtension)
+                DownloadManager.shared.startDownload(
+                    from: best.url,
+                    customTitle: media.title,
+                    fileExtension: best.isAudioOnly ? "mp3" : best.fileExtension,
+                    convertToMP3: best.isAudioOnly
+                )
             } else {
                 DownloadManager.shared.startDownload(from: targetURL)
             }
@@ -52,23 +67,37 @@ struct AshdgkDownloaderApp: App {
 }
 
 struct MainTabView: View {
+    @ObservedObject private var nav = AppNavigationState.shared
+
     var body: some View {
         VStack(spacing: 0) {
-            TabView {
-                SourcesView()
-                    .tabItem { Label("Sources", systemImage: "icloud.and.arrow.down") }
+            ZStack {
+                TabView {
+                    SourcesView()
+                        .tabItem { Label("Sources", systemImage: "icloud.and.arrow.down") }
 
-                LibraryView()
-                    .tabItem { Label("Files", systemImage: "music.note.list") }
+                    LibraryView()
+                        .tabItem { Label("Files", systemImage: "music.note.list") }
 
-                PlaylistsView()
-                    .tabItem { Label("Playlists", systemImage: "play.square.stack") }
+                    PlaylistsView()
+                        .tabItem { Label("Playlists", systemImage: "play.square.stack") }
 
-                SettingsView()
-                    .tabItem { Label("More", systemImage: "ellipsis.circle") }
+                    SettingsView()
+                        .tabItem { Label("More", systemImage: "ellipsis.circle") }
+                }
+
+                if let url = nav.activeBrowserURL {
+                    BrowserSheetView(initialURL: url) {
+                        nav.activeBrowserURL = nil
+                    }
+                    .transition(.move(edge: .bottom))
+                    .zIndex(10)
+                }
             }
+
             PlayerBarView()
         }
         .tint(.cyan)
+        .background(Color.black.ignoresSafeArea())
     }
 }

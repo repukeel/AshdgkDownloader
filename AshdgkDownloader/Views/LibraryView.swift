@@ -188,11 +188,11 @@ struct MediaRowView: View {
                     player.play(item: item)
                 }
                 if item.kind == .video {
-                    Button("Convert Video to Audio (.m4a)") {
+                    Button("Convert Video to MP3 (256 kbps)") {
                         Task {
                             do {
-                                _ = try await MediaToolsService.shared.extractAudioToM4A(from: item)
-                                onStatus("Audio extracted and saved to Files.")
+                                _ = try await MediaToolsService.shared.extractAudioToMP3(from: item)
+                                onStatus("256 kbps MP3 extracted and saved to Files.")
                             } catch {
                                 onStatus(error.localizedDescription)
                             }

@@ -3,7 +3,7 @@ import WebKit
 
 struct BrowserSheetView: View {
     let initialURL: URL
-    @Environment(\.dismiss) private var dismiss
+    var onClose: () -> Void
     @StateObject private var model = WebBrowserModel()
     @State private var showingDownloadSheet = false
     @State private var showingExtraQualities = false
@@ -15,7 +15,7 @@ struct BrowserSheetView: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 HStack(spacing: 12) {
-                    Button { dismiss() } label: {
+                    Button { onClose() } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 16, weight: .semibold))
                     }
@@ -86,24 +86,40 @@ struct BrowserSheetView: View {
 
             WebViewContainer(model: model, initialURL: initialURL)
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(Color.black)
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showingDownloadSheet) {
             if let media = extractedMedia {
                 DownloadOptionsSheet(
                     media: media,
+                    pageURL: model.currentURL ?? initialURL,
                     showExtraQualities: $showingExtraQualities,
                     onDownload: { stream in
                         DownloadManager.shared.startDownload(
                             from: stream.url,
                             customTitle: media.title,
-                            fileExtension: stream.fileExtension
+                            fileExtension: stream.isAudioOnly ? "mp3" : stream.fileExtension,
+                            convertToMP3: stream.isAudioOnly
                         )
                         showingDownloadSheet = false
-                        alertMessage = "Started downloading: \(media.title)"
+                        alertMessage = stream.isAudioOnly
+                            ? "Downloading & converting to 256 kbps MP3: \(media.title)"
+                            : "Started downloading: \(media.title)"
+                    },
+                    onDownloadDirectURL: { directURL in
+                        DownloadManager.shared.startDownload(
+                            from: directURL,
+                            customTitle: media.title
+                        )
+                        showingDownloadSheet = false
+                        alertMessage = "Started direct download: \(media.title)"
                     },
                     onPlayBackground: { stream in
-                        BackgroundPlayer.shared.play(url: stream.url, title: media.title)
+                        BackgroundPlayer.shared.play(
+                            url: stream.url,
+                            title: media.title,
+                            isVideo: !stream.isAudioOnly
+                        )
                         showingDownloadSheet = false
                     }
                 )
@@ -134,18 +150,21 @@ struct BrowserSheetView: View {
 
         if let media, !media.streams.isEmpty {
             extractedMedia = media
-            showingExtraQualities = false
-            showingDownloadSheet = true
         } else {
-            alertMessage = "No downloadable video or audio stream found yet. Start playing the video on this page, then tap the Download button again."
+            let title = model.pageTitle.isEmpty ? url.lastPathComponent : model.pageTitle
+            extractedMedia = ExtractedMedia(title: title, streams: [])
         }
+        showingExtraQualities = false
+        showingDownloadSheet = true
     }
 }
 
 struct DownloadOptionsSheet: View {
     let media: ExtractedMedia
+    let pageURL: URL
     @Binding var showExtraQualities: Bool
     let onDownload: (ExtractedStream) -> Void
+    let onDownloadDirectURL: (URL) -> Void
     let onPlayBackground: (ExtractedStream) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -168,11 +187,15 @@ struct DownloadOptionsSheet: View {
 
             ScrollView {
                 VStack(spacing: 0) {
-                    if showExtraQualities {
+                    if media.streams.isEmpty {
+                        optionRow(icon: "arrow.down.doc", title: "Download File / Link Directly") {
+                            onDownloadDirectURL(pageURL)
+                        }
+                    } else if showExtraQualities {
                         ForEach(media.streams) { stream in
                             optionRow(
                                 icon: stream.isAudioOnly ? "waveform" : "video",
-                                title: stream.label
+                                title: stream.isAudioOnly ? "\(stream.label) • MP3 256k" : stream.label
                             ) {
                                 onDownload(stream)
                             }
@@ -187,7 +210,7 @@ struct DownloadOptionsSheet: View {
                         }
 
                         if let audio = media.primaryAudio {
-                            optionRow(icon: "waveform", title: "Audio Only") {
+                            optionRow(icon: "waveform", title: "Audio Only (MP3 256 kbps)") {
                                 onDownload(audio)
                             }
                             Divider().background(Color(white: 0.2))
@@ -199,6 +222,11 @@ struct DownloadOptionsSheet: View {
                             }
                             Divider().background(Color(white: 0.2))
                         }
+
+                        optionRow(icon: "arrow.down.doc", title: "Download Page / Direct File") {
+                            onDownloadDirectURL(pageURL)
+                        }
+                        Divider().background(Color(white: 0.2))
 
                         optionRow(icon: "ellipsis.circle", title: "Extra Qualities") {
                             withAnimation { showExtraQualities = true }
@@ -291,12 +319,20 @@ struct WebViewContainer: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
     func makeUIView(context: Context) -> WKWebView {
+        BackgroundPlayer.shared.activateAudioSession()
+
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
 
-        let sniffScript = """
+        let scriptSource = """
         (function() {
+            try {
+                Object.defineProperty(document, 'hidden', { get: function() { return false; } });
+                Object.defineProperty(document, 'visibilityState', { get: function() { return 'visible'; } });
+                window.addEventListener('visibilitychange', function(e) { e.stopImmediatePropagation(); }, true);
+            } catch(e) {}
+
             function report(u) {
                 if (!u || typeof u !== 'string') return;
                 if (u.startsWith('http') && (u.includes('.mp4') || u.includes('.m4a') || u.includes('.mp3') || u.includes('.m3u8') || u.includes('videoplayback') || u.includes('mime=video') || u.includes('mime=audio'))) {
@@ -313,11 +349,15 @@ struct WebViewContainer: UIViewRepresentable {
                 try { report(url); } catch(e) {}
                 return origOpen.apply(this, arguments);
             };
+            document.addEventListener('play', function() {
+                try { window.webkit.messageHandlers.mediaPlayed.postMessage('play'); } catch(e) {}
+            }, true);
         })();
         """
-        let userScript = WKUserScript(source: sniffScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        let userScript = WKUserScript(source: scriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false)
         config.userContentController.addUserScript(userScript)
         config.userContentController.add(context.coordinator, name: "mediaSniffer")
+        config.userContentController.add(context.coordinator, name: "mediaPlayed")
 
         let wv = WKWebView(frame: .zero, configuration: config)
         wv.navigationDelegate = context.coordinator
@@ -334,6 +374,12 @@ struct WebViewContainer: UIViewRepresentable {
         init(model: WebBrowserModel) { self.model = model }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == "mediaPlayed" {
+                Task { @MainActor in
+                    BackgroundPlayer.shared.activateAudioSession()
+                }
+                return
+            }
             guard message.name == "mediaSniffer",
                   let s = message.body as? String,
                   let u = URL(string: s) else { return }

@@ -12,8 +12,8 @@ struct PlatformSource: Identifiable {
 
 struct SourcesView: View {
     @ObservedObject private var downloadManager = DownloadManager.shared
+    @ObservedObject private var nav = AppNavigationState.shared
     @State private var queryText: String = ""
-    @State private var browserURL: URL?
     @State private var showHelp = false
     @State private var showPhotoPicker = false
     @State private var showFileImporter = false
@@ -101,7 +101,7 @@ struct SourcesView: View {
 
                     HStack(spacing: 12) {
                         Button {
-                            browserURL = URL(string: "https://m.youtube.com")
+                            nav.activeBrowserURL = URL(string: "https://m.youtube.com")
                         } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: "play.rectangle.fill")
@@ -118,7 +118,7 @@ struct SourcesView: View {
                         }
 
                         Button {
-                            browserURL = URL(string: "https://m.youtube.com/feed/trending")
+                            nav.activeBrowserURL = URL(string: "https://m.youtube.com/feed/trending")
                         } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: "flame.fill")
@@ -181,7 +181,7 @@ struct SourcesView: View {
                     VStack(spacing: 0) {
                         ForEach(platforms) { platform in
                             Button {
-                                browserURL = platform.url
+                                nav.activeBrowserURL = platform.url
                             } label: {
                                 HStack(spacing: 14) {
                                     Image(systemName: platform.icon)
@@ -229,9 +229,6 @@ struct SourcesView: View {
                 .padding(.bottom, 20)
             }
             .background(Color.black.ignoresSafeArea())
-            .fullScreenCover(item: $browserURL) { url in
-                BrowserSheetView(initialURL: url)
-            }
             .confirmationDialog("Import Device Media", isPresented: $showDeviceMediaMenu) {
                 Button("Import from Photos") { showPhotoPicker = true }
                 Button("Import from Files") { showFileImporter = true }
@@ -242,7 +239,7 @@ struct SourcesView: View {
                 guard let newItem else { return }
                 Task { await importPhoto(newItem) }
             }
-            .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.movie, .audio, .mpeg4Movie, .mp3]) { result in
+            .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item]) { result in
                 if case .success(let url) = result {
                     Task { await importLocalFile(url) }
                 }
@@ -250,7 +247,7 @@ struct SourcesView: View {
             .alert("How to Download", isPresented: $showHelp) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text("1. Tap YouTube or any platform, or paste a URL above.\n2. Open the video or song you want.\n3. Tap the Download icon (↓) in the top-right corner of the browser.\n4. Choose Video quality, Audio Only, or Play in Background.")
+                Text("1. Tap YouTube or any platform, or paste a URL above.\n2. Open the video, song, or file you want.\n3. Tap the Download icon (↓) in the top-right corner.\n4. Choose Video quality, Audio Only (256 kbps MP3), Direct File, or Play in Background.")
             }
             .alert("Ashdgk Downloader", isPresented: Binding(
                 get: { statusMessage != nil },
@@ -267,12 +264,12 @@ struct SourcesView: View {
         let trimmed = queryText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         if let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme) {
-            browserURL = url
+            nav.activeBrowserURL = url
         } else if trimmed.contains(".") && !trimmed.contains(" "), let url = URL(string: "https://\(trimmed)") {
-            browserURL = url
+            nav.activeBrowserURL = url
         } else if let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
                   let searchURL = URL(string: "https://www.google.com/search?q=\(encoded)") {
-            browserURL = searchURL
+            nav.activeBrowserURL = searchURL
         }
     }
 
@@ -280,7 +277,7 @@ struct SourcesView: View {
         guard let data = try? await item.loadTransferable(type: Data.self) else { return }
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("mp4")
         try? data.write(to: temp)
-        _ = try? await LibraryStore.shared.registerDownloadedFile(at: temp, title: "Imported Video")
+        _ = try? await LibraryStore.shared.registerDownloadedFile(at: temp, preferredFileName: "Imported Video.mp4", title: "Imported Video")
         statusMessage = "Video imported to Files."
     }
 
@@ -289,9 +286,13 @@ struct SourcesView: View {
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         let temp = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
-            .appendingPathExtension(url.pathExtension.isEmpty ? "mp4" : url.pathExtension)
+            .appendingPathExtension(url.pathExtension.isEmpty ? "bin" : url.pathExtension)
         try? FileManager.default.copyItem(at: url, to: temp)
-        _ = try? await LibraryStore.shared.registerDownloadedFile(at: temp, title: url.deletingPathExtension().lastPathComponent)
+        _ = try? await LibraryStore.shared.registerDownloadedFile(
+            at: temp,
+            preferredFileName: url.lastPathComponent,
+            title: url.deletingPathExtension().lastPathComponent
+        )
         statusMessage = "Imported to Files."
     }
 
@@ -299,6 +300,7 @@ struct SourcesView: View {
     private func downloadStatusBadge(_ state: DownloadTaskItem.State) -> some View {
         switch state {
         case .downloading: Text("Downloading").font(.caption2).foregroundStyle(.cyan)
+        case .converting: Text("Converting MP3...").font(.caption2).foregroundStyle(.yellow)
         case .paused: Text("Paused").font(.caption2).foregroundStyle(.orange)
         case .completed: Text("Saved").font(.caption2).foregroundStyle(.green)
         case .failed(let msg): Text(msg).font(.caption2).foregroundStyle(.red).lineLimit(1)
